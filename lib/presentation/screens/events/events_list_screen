@@ -1,0 +1,414 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
+import '../../../domain/providers/auth_provider.dart';
+import '../../../domain/providers/team_provider.dart';
+import '../../../domain/providers/event_provider.dart';
+import '../../../domain/providers/lineup_provider.dart';
+import '../../../data/models/event_model.dart';
+import '../../widgets/common/loading_widget.dart';
+import 'create_event_screen.dart';
+import 'event_detail_screen.dart';
+
+class EventsListScreen extends StatefulWidget {
+  const EventsListScreen({super.key});
+
+  @override
+  State<EventsListScreen> createState() => _EventsListScreenState();
+}
+
+class _EventsListScreenState extends State<EventsListScreen> {
+  bool _showUpcoming = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEvents();
+  }
+
+  Future<void> _loadEvents() async {
+  final teamProvider = Provider.of<TeamProvider>(context, listen: false);
+  final eventProvider = Provider.of<EventProvider>(context, listen: false);
+  final lineupProvider = Provider.of<LineupProvider>(context, listen: false);
+
+  final teamId = teamProvider.currentTeam?.id;
+  if (teamId != null) {
+    await eventProvider.loadTeamEvents(teamId);
+    await lineupProvider.loadTeamLineups(teamId);
+  }
+}
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Events'),
+        actions: [
+          Consumer2<AuthProvider, TeamProvider>(
+            builder: (context, authProvider, teamProvider, child) {
+              final user = authProvider.currentUser;
+              final team = teamProvider.currentTeam;
+
+              // Only coaches can create events
+              if (user != null && team != null && team.isCoach(user.uid)) {
+                return IconButton(
+                  icon: const Icon(Icons.add),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => const CreateEventScreen(),
+                      ),
+                    );
+                  },
+                );
+              }
+              return const SizedBox.shrink();
+            },
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Toggle between upcoming and past
+          Container(
+            margin: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.grey[200],
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _showUpcoming = true;
+                      });
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      decoration: BoxDecoration(
+                        color: _showUpcoming ? Colors.blue : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Upcoming',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: _showUpcoming ? Colors.white : Colors.black,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _showUpcoming = false;
+                      });
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      decoration: BoxDecoration(
+                        color: !_showUpcoming ? Colors.blue : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Past',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: !_showUpcoming ? Colors.white : Colors.black,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Events list
+          Expanded(
+            child: Consumer<EventProvider>(
+              builder: (context, eventProvider, child) {
+                if (eventProvider.isLoading) {
+                  return const LoadingWidget(message: 'Loading events...');
+                }
+
+                final events = _showUpcoming
+                    ? eventProvider.upcomingEvents
+                    : eventProvider.pastEvents;
+
+                if (events.isEmpty) {
+                  return Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          _showUpcoming ? Icons.event : Icons.history,
+                          size: 80,
+                          color: Colors.grey,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          _showUpcoming
+                              ? 'No upcoming events'
+                              : 'No past events',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return RefreshIndicator(
+                  onRefresh: _loadEvents,
+                  child: ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: events.length,
+                    itemBuilder: (context, index) {
+                      return EventCard(event: events[index]);
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class EventCard extends StatelessWidget {
+  final EventModel event;
+
+  const EventCard({super.key, required this.event});
+
+  @override
+  Widget build(BuildContext context) {
+    final dateFormat = DateFormat('EEE, MMM d, y');
+    final timeFormat = DateFormat('h:mm a');
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => EventDetailScreen(event: event),
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Event type badge and title
+              Row(
+                children: [
+                  Container(
+  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+  decoration: BoxDecoration(
+    color: _getEventTypeColor(event.type),
+    borderRadius: BorderRadius.circular(12),
+  ),
+  child: Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(
+        _getEventTypeIcon(event.type),
+        color: Colors.white,
+        size: 12,
+      ),
+      const SizedBox(width: 4),
+      Text(
+        event.type.toUpperCase(),
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    ],
+  ),
+),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      event.title,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+
+              // Date and time
+              Row(
+                children: [
+                  const Icon(Icons.calendar_today, size: 16, color: Colors.grey),
+                  const SizedBox(width: 4),
+                  Text(
+                    dateFormat.format(event.dateTime),
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                  const SizedBox(width: 16),
+                  const Icon(Icons.access_time, size: 16, color: Colors.grey),
+                  const SizedBox(width: 4),
+                  Text(
+                    timeFormat.format(event.dateTime),
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+
+              // Location
+              Row(
+                children: [
+                  const Icon(Icons.location_on, size: 16, color: Colors.grey),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      event.location,
+                      style: const TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Availability counts
+              Consumer<AuthProvider>(
+                builder: (context, authProvider, child) {
+                  final userId = authProvider.currentUser?.uid;
+                  final userStatus = userId != null
+                      ? event.getUserAvailability(userId)
+                      : null;
+
+                  return Row(
+                    children: [
+                      _buildAvailabilityChip(
+                        icon: Icons.check_circle,
+                        color: Colors.green,
+                        count: event.yesCount,
+                        label: 'Yes',
+                      ),
+                      const SizedBox(width: 8),
+                      _buildAvailabilityChip(
+                        icon: Icons.cancel,
+                        color: Colors.red,
+                        count: event.noCount,
+                        label: 'No',
+                      ),
+                      const SizedBox(width: 8),
+                      _buildAvailabilityChip(
+                        icon: Icons.help,
+                        color: Colors.orange,
+                        count: event.maybeCount,
+                        label: 'Maybe',
+                      ),
+                      const Spacer(),
+                      if (userStatus != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _getStatusColor(userStatus).withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: _getStatusColor(userStatus),
+                            ),
+                          ),
+                          child: Text(
+                            'You: ${userStatus.toUpperCase()}',
+                            style: TextStyle(
+                              color: _getStatusColor(userStatus),
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAvailabilityChip({
+    required IconData icon,
+    required Color color,
+    required int count,
+    required String label,
+  }) {
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 4),
+        Text(
+          '$count',
+          style: TextStyle(
+            color: color,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Color _getStatusColor(String status) {
+    switch (status) {
+      case 'yes':
+        return Colors.green;
+      case 'no':
+        return Colors.red;
+      case 'maybe':
+        return Colors.orange;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  Color _getEventTypeColor(String type) {
+  switch (type) {
+    case 'match':
+      return Colors.red;
+    case 'training':
+      return Colors.green;
+    case 'other':
+      return Colors.blue;
+    default:
+      return Colors.grey;
+  }
+}
+
+IconData _getEventTypeIcon(String type) {
+  switch (type) {
+    case 'match':
+      return Icons.sports_soccer;
+    case 'training':
+      return Icons.fitness_center;
+    case 'other':
+      return Icons.event;
+    default:
+      return Icons.calendar_today;
+  }
+}
+}
